@@ -1,7 +1,7 @@
 <!DOCTYPE html>
-<html lang="zh-Hans"><head><meta charset="utf-8">
-<title>旅程地图影片</title>
-<meta name="description" content="自己加国家、城市和地点，做出卫星地图飞线影片，直接在浏览器导出 MP4。">
+<html lang="en"><head><meta charset="utf-8">
+<title>Travel map video</title>
+<meta name="description" content="Add your own countries, cities and places, watch a satellite globe fly the route, and export an MP4 in the browser. 自己加地点，做出地图飞线影片。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&display=swap">
 <style>
@@ -40,14 +40,14 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radiu
 @media(max-width:820px){main{display:block;padding:0 16px}#stage{height:auto;z-index:3;background:var(--bg);margin:0 -16px;padding:8px 16px 10px;box-shadow:0 10px 18px -10px #000}#view{height:min(46vh,calc(100vw - 32px));flex:none}}
 </style>
 <main>
-<section id="stage" aria-label="预览">
-  <div id="view"><canvas id="cv" width="720" height="720" aria-label="地图动画预览"></canvas><div id="aim" hidden></div><div id="msg"><span id="msgt">正在载入地图…</span></div></div>
-  <div id="bar"><button id="play" aria-label="播放"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path id="pic" d="M4 2l13 8-13 8z"/></svg></button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="时间"><span id="time">0:00 / 0:00</span></div>
-  <div id="pickbar" hidden style="display:flex;gap:10px"><button id="pickno">取消</button><button id="pickok" class="hot" style="flex:1">把点放在这里</button></div>
+<section id="stage" data-l="preview" aria-label="Preview">
+  <div id="view"><canvas id="cv" width="720" height="720" data-l="canvas" aria-label="Map animation preview"></canvas><div id="aim" hidden></div><div id="msg"><span id="msgt">Loading the map…</span></div></div>
+  <div id="bar"><button id="play" aria-label="Play"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path id="pic" d="M4 2l13 8-13 8z"/></svg></button><input id="seek" type="range" min="0" max="1000" value="0" data-l="time" aria-label="Time"><span id="time">0:00 / 0:00</span></div>
+  <div id="pickbar" hidden style="display:flex;gap:10px"><button id="pickno" data-t="cancel">Cancel</button><button id="pickok" class="hot" style="flex:1" data-t="drop">Drop the pin here</button></div>
 </section>
 <style>
 #panel{padding:22px 0 110px}
-#top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}h1{font-size:26px}
+#top span{display:flex;gap:8px;flex:none}#top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}h1{font-size:clamp(20px,5.6vw,26px)}
 #find{position:relative}#q{min-height:52px;font-size:17px;border-color:#6b6f76}
 #hits{position:absolute;z-index:5;left:0;right:0;top:58px;background:#101113;border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:min(50vh,380px);box-shadow:0 18px 40px #000a}
 #hits button{display:flex;width:100%;gap:12px;align-items:center;text-align:left;border-radius:0;background:none;min-height:52px}
@@ -75,25 +75,25 @@ dialog p{margin:8px 0 16px;color:var(--dim)}dialog video{width:100%;max-height:5
 progress{width:100%;height:10px;accent-color:var(--hot);margin-bottom:16px}dialog .r{display:flex;gap:10px}dialog .r button{flex:1;background:#3a3d42}dialog .r .hot{background:var(--hot)}
 </style>
 <section id="panel">
-  <div id="top"><h1>旅程地图影片</h1><button id="undo" disabled>撤销</button></div>
-  <div id="find"><label class="sr" for="q">搜索地点</label><input id="q" type="search" placeholder="加国家、城市，或贴坐标" autocomplete="off" enterkeyhint="search"><div id="hits" hidden></div></div>
-  <div id="more"><button id="pick">在地图上点一个地方</button><button id="clear">清空路线</button></div>
+  <div id="top"><h1 data-t="title">Travel map video</h1><span><button id="ui" lang="zh-Hans">中文</button><button id="undo" disabled data-t="undo">Undo</button></span></div>
+  <div id="find"><label class="sr" for="q" data-t="search">Search for a place</label><input id="q" type="search" data-p="hint" placeholder="Add a country, city or coordinates" autocomplete="off" enterkeyhint="search"><div id="hits" hidden></div></div>
+  <div id="more"><button id="pick" data-t="pick">Pick on the map</button><button id="clear" data-t="clear">Clear route</button></div>
   <ol id="list"></ol>
-  <div id="set"><h2>影片设定</h2>
-    <label>画面<select id="fmt"><option value="1080x1080">方形 1:1</option><option value="1080x1920">直式 9:16</option><option value="1920x1080">横式 16:9</option></select></label>
-    <label>节奏<select id="speed"><option value="fast">快</option><option value="normal">标准</option><option value="slow">慢</option></select></label>
-    <label>地名语言<select id="lang"><option value="en">English</option><option value="zh">中文</option></select></label>
-    <label>镜头远近<input id="zoom" type="range" min="50" max="170" value="100"></label>
-    <label class="w">右下角署名<input id="sign" maxlength="40" placeholder="例如你的 IG 名字，留空就没有"></label>
-    <label class="ck"><input id="stats" type="checkbox">结尾统计</label><label class="ck"><input id="km" type="checkbox">每段公里数</label>
+  <div id="set"><h2 data-t="settings">Video settings</h2>
+    <label><span data-t="fmt">Shape</span><select id="fmt"><option value="1080x1080" data-t="sq">Square 1:1</option><option value="1080x1920" data-t="tall">Vertical 9:16</option><option value="1920x1080" data-t="wide">Wide 16:9</option></select></label>
+    <label><span data-t="speed">Pace</span><select id="speed"><option value="fast" data-t="fast">Fast</option><option value="normal" data-t="normal">Normal</option><option value="slow" data-t="slow">Slow</option></select></label>
+    <label><span data-t="lang">Place names in video</span><select id="lang"><option value="en">English</option><option value="zh">中文</option></select></label>
+    <label><span data-t="zoom">Zoom level</span><input id="zoom" type="range" min="50" max="170" value="100"></label>
+    <label class="w"><span data-t="sign">Your name, bottom right</span><input id="sign" maxlength="40" data-p="signHint" placeholder="Your IG handle, for example"></label>
+    <label class="ck"><input id="stats" type="checkbox"><span data-t="stats">Trip totals</span></label><label class="ck"><input id="km" type="checkbox"><span data-t="km">Distance per leg</span></label>
   </div>
   <p id="foot"></p>
 </section>
 </main>
-<div id="go"><button id="export" class="hot" disabled>导出 MP4</button></div>
-<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">正在导出</h2><p id="dp"></p><progress id="pg" max="1" value="0"></progress><video id="vid" controls playsinline loop muted hidden></video><div class="r"><button id="dx">取消</button><button id="ds" class="hot" hidden>保存影片</button></div></dialog>
+<div id="go"><button id="export" class="hot" disabled>Export MP4</button></div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Exporting</h2><p id="dp"></p><progress id="pg" max="1" value="0"></progress><video id="vid" controls playsinline loop muted hidden></video><div class="r"><button id="dx">Cancel</button><button id="ds" class="hot" hidden data-t="save">Save video</button></div></dialog>
 <script>window.HD = { tiles: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg', credit: 'EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)' };</script>
 <script src="mp4-muxer.js"></script>
-<script src="engine.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="engine.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body></html>

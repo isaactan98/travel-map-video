@@ -1,30 +1,38 @@
-# 旅程地图影片 Travel map video
+# Travel map video
 
-自己加国家、城市和地点，做出卫星地图飞线影片，在浏览器里直接导出 MP4（1:1、9:16、16:9）。没有后端，没有 API key。
+Add your own countries, cities and places, watch a satellite globe fly the route, and export an MP4 (1:1, 9:16 or 16:9) right in the browser. No backend and no API key.
 
-## 本地运行
+Live: https://isaactan98.github.io/travel-map-video/
+
+The interface is in English and Chinese. It follows the browser language, and the button at the top switches it.
+
+## Run it locally
 
 ```bash
 python3 -m http.server 8000
 ```
 
-打开 http://localhost:8000 。要用支持 WebGL2 和 WebCodecs 的浏览器，例如新版 Chrome、Edge 或 Safari。
+Open http://localhost:8000 in a browser with WebGL2 and WebCodecs, such as a recent Chrome, Edge or Safari.
 
-## 文件
+## Files
 
-| 文件 | 用途 |
+| File | What it does |
 | --- | --- |
-| `index.html` | 页面和样式 |
-| `engine.js` | 地球、镜头、交通工具、时间轴 |
-| `app.js` | 编辑、搜索、预览、导出 |
-| `countries.json` `cities.csv` `flags.webp` | 国界、地名、国旗 |
-| `t/` | NASA 底图 |
+| `index.html` | Page and styles |
+| `engine.js` | Globe, camera, vehicles, timeline |
+| `app.js` | Editor, search, preview, export, interface text (`TEXT`) |
+| `countries.json`, `cities.csv`, `flags.webp` | Borders, place names, flags |
+| `t/` | NASA base map |
 
-## 数据来源
+## Data and licences
 
-- 近景卫星图：EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)，CC BY-NC-SA 4.0，**只限非商业用途**，影片里的来源字要保留。服务器会限流，页面会自动排队重试。
-- 底图：NASA Earth Observatory Blue Marble
-- 国界：Natural Earth（公有领域）
-- 地名：GeoNames（CC BY 4.0）
-- 小地方搜索：Nominatim，© OpenStreetMap contributors
-- 国旗：flag-icons（MIT）；MP4 封装：mp4-muxer（MIT）
+- Close-up satellite imagery: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024), CC BY-NC-SA 4.0. **Non-commercial use only**, and the credit in the video has to stay. The server limits heavy use, so the page queues and retries.
+- Base map: NASA Earth Observatory, Blue Marble
+- Borders: Natural Earth (public domain)
+- Place names: GeoNames (CC BY 4.0)
+- Search for smaller places: Nominatim, © OpenStreetMap contributors
+- Flags: flag-icons (MIT). MP4 packaging: mp4-muxer (MIT)
+
+## 中文
+
+自己加国家、城市和地点，做出卫星地图飞线影片，在浏览器里直接导出 MP4。近景卫星图只限非商业用途，影片里的来源字要保留。
