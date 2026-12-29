@@ -6,12 +6,9 @@ const EMB = HD?.files; // the single-file build carries its data; the hosted bui
 const file = n => EMB ? Promise.resolve(HD.files[n]) : fetch(n).then(r => { if (!r.ok) throw new Error(n + ' ' + r.status); return n.endsWith('.webp') ? r.blob() : r.text(); });
 const image = async n => createImageBitmap(EMB ? await (await fetch(HD.files[n])).blob() : await file(n));
 
-/* route from the reference film; every place can be changed */
+/* demo route; every place can be changed */
 const pl = (n, zh, cc, lat, lng, kind = 'city', mode = 'auto') => ({ n, zh, cc, lat, lng, kind, mode });
-const GZ = ['Guangzhou', '广州', 'CN', 23.1167, 113.25], SG = ['Singapore', '新加坡', 'SG', 1.3521, 103.8198], JB = ['Johor Bahru', '新山', 'MY', 1.4655, 103.7578], ML = ['Melaka', '马六甲', 'MY', 2.196, 102.2405], KL = ['Kuala Lumpur', '吉隆坡', 'MY', 3.1412, 101.6865], KY = ['Kyoto', '京都', 'JP', 35.0211, 135.7538], OS = ['Osaka', '大阪', 'JP', 34.6938, 135.5011], SZ = ['Suzhou', '苏州', 'CN', 31.3041, 120.5954], KR = ['South Korea', '韩国', 'KR', 36.38, 128.0, 'country'];
-const START = { stops: [GZ, SG, JB, ML, KL, SG, KY, OS, SG, SZ, SG, KR].map(a => pl(...a)), fmt: '1080x1080', speed: 'fast', lang: 'en', zoom: 1, sign: '', stats: true, km: true };
-START.stops[7].mode = 'train';
-if (HD?.demo) { START.stops = [SG, ['Bangkok', '曼谷', 'TH', 13.754, 100.5014], ['Tokyo', '东京', 'JP', 35.6895, 139.6917], KY].map(a => pl(...a)); START.stops[3].mode = 'train'; }
+const START = { stops: [pl('Singapore', '新加坡', 'SG', 1.3521, 103.8198), pl('Bangkok', '曼谷', 'TH', 13.754, 100.5014), pl('Tokyo', '东京', 'JP', 35.6895, 139.6917), pl('Kyoto', '京都', 'JP', 35.0211, 135.7538, 'city', 'train')], fmt: '1080x1080', speed: 'fast', lang: 'en', zoom: 1, sign: '', stats: true, km: true };
 
 let P = structuredClone(START), past = [], open = -1, TL = null, paint = null, t = 0, playing = false, last = 0, dirty = true, free = null, cities = null, busy = false;
 const good = o => o && Array.isArray(o.stops) && o.stops.every(s => isFinite(s.lat) && isFinite(s.lng) && s.n);
