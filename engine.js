@@ -31,8 +31,9 @@ class TileSet {
     const k = this.key(z, x, y);
     if (this.tex.has(k) || this.dead.has(k)) return null;
     if (this.wait.has(k)) return this.wait.get(k);
-    const p = this.s.load(z, x, y).then(bmp => {
+    const p = this.s.load(z, x, y).then(async bmp => {
       if (!bmp) { this.dead.add(k); return; }
+      if (this.gate) await this.gate(this.s.size); // preview spreads uploads over frames
       const gl = this.gl, t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, bmp);
@@ -81,7 +82,7 @@ class Globe {
     const ext = gl.getExtension('EXT_texture_filter_anisotropic');
     this.sets = {};
     for (const k in sources) { const t = this.sets[k] = new TileSet(gl, sources[k]); t.aniso = ext && ext.TEXTURE_MAX_ANISOTROPY_EXT; }
-    this.meshes = new Map(); this.idx = {}; this.models = {};
+    this.meshes = new Map(); this.idx = {}; this.models = {}; this.lite = this.fast = false; // phone preview: lite skips the largest base sheets, fast also uses coarser tiles while playing
   }
   size(w, h) { if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; } }
   geom(z, x, y) {
@@ -103,7 +104,7 @@ class Globe {
     this.meshes.set(k, m); return m;
   }
   leaves(cam, set) {
-    const out = [], s = set.s, hz = Math.acos(1 / Math.hypot(...cam.eye)), ed = norm(cam.eye), sx = cam.W / 2 / cam.F, sy = cam.H / 2 / cam.F, kx = Math.hypot(1, sx), ky = Math.hypot(1, sy);
+    const out = [], s = set.s, max = this.lite ? Math.min(s.max, s.liteMax ?? s.max) : s.max, bias = this.fast ? 2 : 1.35, hz = Math.acos(1 / Math.hypot(...cam.eye)), ed = norm(cam.eye), sx = cam.W / 2 / cam.F, sy = cam.H / 2 / cam.F, kx = Math.hypot(1, sx), ky = Math.hypot(1, sy);
     const go = (z, x, y) => {
       const m = this.geom(z, x, y);
       if (z > 1) {
@@ -112,7 +113,7 @@ class Globe {
         if (Z < -m.rad || (Math.abs(X) - Z * sx) / kx > m.rad || (Math.abs(Y) - Z * sy) / ky > m.rad) return;
       }
       const near = Math.max(Math.hypot(...add(m.c, cam.eye, -1)) - m.rad * .7, cam.d * .6), px = m.edge / near * cam.F;
-      if (z < s.max && (z < 1 || px > s.size * 1.35)) { for (let i = 0; i < 4; i++) go(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1)); return; }
+      if (z < max && (z < 1 || px > s.size * bias)) { for (let i = 0; i < 4; i++) go(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1)); return; }
       out.push([z, x, y]);
     };
     go(0, 0, 0); return out;
@@ -143,16 +144,16 @@ class Globe {
     for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, i * 12); } gl.bindVertexArray(null);
     return this.models[name] = { vao, n: d.length / 9 };
   }
-  vehicle(cam, name, pos, fwd, unit, flat) { // draws on a cleared canvas; the caller composites it
+  vehicle(cam, name, pos, fwd, unit, flat, box) { // draws on a cleared canvas; the caller composites it
     const gl = this.gl, m = this.model(name), up = norm(pos), lf = norm(cross(up, fwd)), f = flat ? norm(cross(lf, up)) : fwd, u2 = cross(f, lf), P = this.solid;
-    gl.clearColor(0, 0, 0, 0); gl.clear(16640); gl.useProgram(P.p); gl.bindVertexArray(m.vao); gl.disable(gl.CULL_FACE); gl.uniformMatrix4fv(P.u.m, false, cam.m);
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(box[0], cam.H - box[1] - box[3], box[2], box[3]); gl.clearColor(0, 0, 0, 0); gl.clear(16640); gl.useProgram(P.p); gl.bindVertexArray(m.vao); gl.disable(gl.CULL_FACE); gl.uniformMatrix4fv(P.u.m, false, cam.m);
     const sun = norm(add(add(up, cam.r, -.55), cam.u, .35)); gl.uniform3fv(P.u.sun, sun);
     const mat = (a, b, c) => new Float32Array([...a, ...b, ...c]);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     const ground = add(add(mul(up, 1.0002), cam.r, unit * .22), cam.u, -unit * .28);
     gl.uniform1f(P.u.dark, .3); gl.uniformMatrix3fv(P.u.r, false, mat(mul(f, unit), mul(lf, unit), [0, 0, 0])); gl.uniform3fv(P.u.off, add(ground, cam.eye, -1)); gl.drawArrays(gl.TRIANGLES, 0, m.n);
     gl.enable(gl.DEPTH_TEST); gl.uniform1f(P.u.dark, 0); gl.uniformMatrix3fv(P.u.r, false, mat(mul(f, unit), mul(lf, unit), mul(u2, unit))); gl.uniform3fv(P.u.off, add(add(pos, up, flat ? unit * .2 : 0), cam.eye, -1)); gl.drawArrays(gl.TRIANGLES, 0, m.n);
-    gl.bindVertexArray(null);
+    gl.bindVertexArray(null); gl.disable(gl.SCISSOR_TEST);
   }
 }
 
@@ -263,16 +264,20 @@ function legPoint(l, s) {
 /* ---------- frame painter ---------- */
 class Painter {
   constructor(globe, countries, flags) {
-    this.g = globe; this.db = new Map(countries.map((c, i) => [c.c, Object.assign(c, { i })])); this.flags = flags;
+    this.g = globe; this.db = new Map(countries.map((c, i) => [c.c, Object.assign(c, { i })])); this.flags = flags; this.soft = 1;
   }
-  rings(c) { return c.pts ||= c.r.map(s => { const a = decodeRing(s).map(q => toVec(...q)), m = norm(a.reduce((x, y) => add(x, y), [0, 0, 0])); return { a, m, ang: Math.max(...a.map(p => angle(p, m))) }; }); }
+  rings(c) { return c.pts ||= c.r.map(s => { const a = decodeRing(s).map(q => toVec(...q)), m = norm(a.reduce((x, y) => add(x, y), [0, 0, 0])); return { a, m, ang: a.reduce((g, p) => Math.max(g, angle(p, m)), 0), lod: [] }; }); }
+  thin(R, k) { // drop points that would land on the same pixel
+    if (R.lod[k]) return R.lod[k]; const gap = [0, 2.5, 9][k] / KM, out = []; let l = null; for (const p of R.a) if (!l || Math.hypot(p[0] - l[0], p[1] - l[1], p[2] - l[2]) > gap) { out.push(p); l = p; }
+    return R.lod[k] = out.length > 7 ? out : R.a;
+  }
   flag(x, cc, X, Y, h) { const c = this.db.get(cc); if (!c) return 0; const w = h * 4 / 3; x.save(); x.beginPath(); x.roundRect(X, Y, w, h, h * .12); x.clip(); x.drawImage(this.flags, c.i % 16 * 96, (c.i / 16 | 0) * 72, 96, 72, X, Y, w, h); x.restore(); return w; }
   country(x, cam, cc, a, trace, S) {
     const c = this.db.get(cc); if (!c || a <= 0) return;
-    const hz = Math.acos(1 / cam.e2), ed = norm(cam.eye), h = 1 / cam.e2, rim = Math.sqrt(1 - h * h), near = cam.d * .02, fill = new Path2D(), line = new Path2D(), head = new Path2D();
+    const hz = Math.acos(1 / cam.e2), ed = norm(cam.eye), h = 1 / cam.e2, rim = Math.sqrt(1 - h * h), near = cam.d * .02, kmpx = cam.d * .7 / cam.F * KM, lod = kmpx > 9 ? 2 : kmpx > 2.5 ? 1 : 0, fill = new Path2D(), line = new Path2D(), head = new Path2D();
     for (const R of this.rings(c)) {
       if (angle(ed, R.m) > hz + R.ang) continue;
-      const { a: P } = R, n = P.length, cut = trace * n, tail = cut - Math.max(4, n * .1); let first = 1, L = null, lx = 1e9, ly = 1e9, pen = 0, hp = 0;
+      const P = this.thin(R, lod), n = P.length, cut = trace * n, tail = cut - Math.max(4, n * .1); let first = 1, L = null, lx = 1e9, ly = 1e9, pen = 0, hp = 0;
       const cs = p => { const r = add(p, cam.eye, -1); return [dot(r, cam.r), dot(r, cam.u), dot(r, cam.f)]; }, sc = q => [cam.W / 2 + q[0] / q[2] * cam.F, cam.H / 2 - q[1] / q[2] * cam.F];
       const lineTo = q => { const s = sc(q); first ? fill.moveTo(s[0], s[1]) : fill.lineTo(s[0], s[1]); first = 0; };
       for (let i = 0; i <= n; i++) {
@@ -294,7 +299,7 @@ class Painter {
   measure(x, s, S, k = 1) { const fs = 31 * S * k; return { fs, fw: s.cc && this.db.has(s.cc) ? fs * 1.12 * 4 / 3 * .82 + 11 * S * k : 0, tw: this.text(x, s.title, fs), h: 54 * S * k, pad: 19 * S * k }; }
   pill(x, s, X, Y, color, a, S, m) { // X,Y = centre
     const w = m.tw + m.fw + m.pad * 2; x.save(); x.globalAlpha = a; x.fillStyle = 'rgba(12,16,22,.42)'; x.beginPath(); x.roundRect(X - w / 2, Y - m.h / 2, w, m.h, m.h * .36); x.fill(); x.globalAlpha = a * .42; x.fillStyle = color; x.fill(); x.globalAlpha = a;
-    const fh = m.fs * .92; if (m.fw) this.flag(x, s.cc, X - w / 2 + m.pad, Y - fh / 2, fh); this.text(x, s.title, m.fs); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.textAlign = 'left'; x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 5 * S; x.fillText(s.title, X - w / 2 + m.pad + m.fw, Y + m.fs * .04); x.restore();
+    const fh = m.fs * .92; if (m.fw) this.flag(x, s.cc, X - w / 2 + m.pad, Y - fh / 2, fh); this.text(x, s.title, m.fs); x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.textAlign = 'left'; x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 5 * S * this.soft; x.fillText(s.title, X - w / 2 + m.pad + m.fw, Y + m.fs * .04); x.restore();
   }
   route(x, cam, l, v, S, a = 1) {
     if (v <= 0) return; const N = Math.max(12, Math.min(90, l.w * 120 | 0)) , path = new Path2D(); let pen = 0;
@@ -320,7 +325,10 @@ class Painter {
         if (seen(cam, p)) {
           const pa = project(cam, l.a.v), pb = project(cam, l.b.v), len = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) || 400, big = l.mode === 'plane' ? 172 : l.mode === 'car' ? 126 : 158;
           const px = clamp(len * .6, big * .52 * S, big * S) * smooth(0, .14, u) * (1 - smooth(.88, 1, u)), Z = project(cam, p)[2];
-          if (px > 2) { this.g.vehicle(cam, l.mode, p, fwd, px / 2 * Z / cam.F, l.mode !== 'plane'); x.drawImage(this.g.cv, 0, 0); }
+          if (px > 2) {
+            const q = project(cam, p), e = px * 1.1, X = Math.floor(clamp(q[0] - e, 0, W)), Y = Math.floor(clamp(q[1] - e, 0, H)), b = [X, Y, Math.ceil(clamp(q[0] + e, 0, W)) - X, Math.ceil(clamp(q[1] + e, 0, H)) - Y];
+            if (b[2] > 0 && b[3] > 0) { this.g.vehicle(cam, l.mode, p, fwd, px / 2 * Z / cam.F, l.mode !== 'plane', b); x.drawImage(this.g.cv, ...b, ...b); }
+          }
         }
       }
     }
@@ -343,14 +351,14 @@ class Painter {
     const st = G.type === 'stay' ? G.s : G.type === 'leg' && u < .2 ? G.l.a : null;
     if (st) {
       const q = project(cam, st.v), age = (t - st.t0) / K; if (age > 0 && age < .75) { const r = age / .75; x.save(); x.globalAlpha = 1 - r * r; x.strokeStyle = '#fff'; x.lineWidth = mix(7, 2, r) * S; x.beginPath(); x.arc(q[0], q[1], mix(8, 46, 1 - (1 - r) ** 3) * S, 0, 7); x.stroke(); x.restore(); }
-      const l = TL.legs[idx(st) - 1]; if (l && P.km !== false) { const a = smooth(0, .15, age) * (G.type === 'leg' ? 1 - smooth(0, .2, u) : 1), below = box.some(b => b[1] > q[1] && Math.abs(b[0] - q[0]) < b[2] / 2), n = Math.round(l.km).toLocaleString('en-US').replace(/,/g, ' '); x.save(); x.globalAlpha = a; this.text(x, '+' + n + ' km', 27 * S); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.7)'; x.shadowBlur = 8 * S; x.fillText('+' + n + ' km', q[0], q[1] + (below ? 112 : 58) * S); x.restore(); }
+      const l = TL.legs[idx(st) - 1]; if (l && P.km !== false) { const a = smooth(0, .15, age) * (G.type === 'leg' ? 1 - smooth(0, .2, u) : 1), below = box.some(b => b[1] > q[1] && Math.abs(b[0] - q[0]) < b[2] / 2), n = Math.round(l.km).toLocaleString('en-US').replace(/,/g, ' '); x.save(); x.globalAlpha = a; this.text(x, '+' + n + ' km', 27 * S); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.7)'; x.shadowBlur = 8 * S * this.soft; x.fillText('+' + n + ' km', q[0], q[1] + (below ? 112 : 58) * S); x.restore(); }
     }
     // country title, wiped in from the left
     for (const c of TL.lit) {
       if (c.s.title === (P.lang === 'zh' ? this.db.get(c.cc)?.zh : this.db.get(c.cc)?.n)) continue;
       const i = idx(c.s), a0 = c.s.t0 - (i ? .4 : .75) * K, a1 = a0 + 1.75 * K, r = smooth(a0, a0 + .45 * K, t), q = smooth(a1, a1 + .35 * K, t); if (r <= 0 || q >= 1 || out) continue;
       const d = this.db.get(c.cc); if (!d) continue; const name = P.lang === 'zh' ? d.zh : d.n, fs = 62 * S, tw = this.text(x, name, fs), fh = 42 * S, w = tw + fh * 4 / 3 + 20 * S, X = W / 2 - w / 2, Y = H - (H > W * 1.4 ? 300 : 122) * S;
-      x.save(); x.beginPath(); x.rect(X - 20 + (w + 40) * q, Y - fs, (w + 40) * (r - q), fs * 2); x.clip(); x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 14 * S; this.flag(x, c.cc, X, Y - fh / 2, fh); x.fillStyle = '#fff'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(name, X + fh * 4 / 3 + 20 * S, Y + 3 * S); x.restore();
+      x.save(); x.beginPath(); x.rect(X - 20 + (w + 40) * q, Y - fs, (w + 40) * (r - q), fs * 2); x.clip(); x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 14 * S * this.soft; this.flag(x, c.cc, X, Y - fh / 2, fh); x.fillStyle = '#fff'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(name, X + fh * 4 / 3 + 20 * S, Y + 3 * S); x.restore();
     }
     if (out && P.stats) {
       const a = smooth(.2, .38, u), c = ease(clamp((u - .2) / .4, 0, 1)), zh = P.lang === 'zh', air = TL.legs.length && TL.legs.every(l => l.mode === 'plane');
@@ -359,8 +367,8 @@ class Painter {
       const span = Math.min(W * .95, 1180 * S), ws = [.21, .22, .26, .31]; let X = (W - span) / 2; x.textAlign = 'center'; x.textBaseline = 'middle';
       items.forEach(([n, w], i) => { const cx = X + span * ws[i] / 2; X += span * ws[i]; x.globalAlpha = a; x.fillStyle = '#fff'; this.text(x, '0', 68 * S, 700); x.fillText(Math.round(n * c).toLocaleString('en-US').replace(/,/g, ' '), cx, Y); this.text(x, w, 24 * S, 600); x.globalAlpha = a * .85; x.fillText(w, cx, Y + 60 * S); }); x.globalAlpha = 1;
     }
-    if (P.sign) { x.save(); x.globalAlpha = .82; this.text(x, P.sign, 28 * S, 700); x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 8 * S; x.textAlign = 'right'; x.textBaseline = 'alphabetic'; x.fillText(P.sign, W - 34 * S, H - 34 * S); x.restore(); }
-    if (sat > 0 && this.credit) { x.save(); x.globalAlpha = .7 * sat; this.text(x, this.credit, 15 * S, 500); x.fillStyle = '#fff'; x.shadowColor = '#000'; x.shadowBlur = 5 * S; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(this.credit, 24 * S, H - 14 * S); x.restore(); }
+    if (P.sign) { x.save(); x.globalAlpha = .82; this.text(x, P.sign, 28 * S, 700); x.fillStyle = '#fff'; x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 8 * S * this.soft; x.textAlign = 'right'; x.textBaseline = 'alphabetic'; x.fillText(P.sign, W - 34 * S, H - 34 * S); x.restore(); }
+    if (sat > 0 && this.credit) { x.save(); x.globalAlpha = .7 * sat; this.text(x, this.credit, 15 * S, 500); x.fillStyle = '#fff'; x.shadowColor = '#000'; x.shadowBlur = 5 * S * this.soft; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(this.credit, 24 * S, H - 14 * S); x.restore(); }
     return cam;
   }
 }

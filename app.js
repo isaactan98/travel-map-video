@@ -50,7 +50,8 @@ $('zoom').onchange = e => change(p => { p.zoom = e.target.value / 100; }); $('si
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’'`.-]/g, ' ').trim();
 const ALIAS = { kl: 'kuala lumpur', jb: 'johor bahru', melaka: 'malacca', penang: 'george town', 槟城: 'george town', 'pulau pinang': 'george town', hk: 'hong kong', bkk: 'bangkok', nyc: 'new york city', saigon: 'ho chi minh city', 北海道: 'sapporo' };
 let hits = [], sel = 0;
-function parseCsv(text) { return text.split('\n').slice(1).map(l => { const c = l.includes('"') ? [...l.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m => m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2]) : l.split(','); return { n: c[0], cc: c[1], lat: +c[2], lng: +c[3], pop: +c[4], reg: c[5], zh: c[6] || '', k: fold(c[0]) }; }); }
+async function parseCsv(text) { const rows = text.split('\n').slice(1), out = []; for (let i = 0; i < rows.length; i += 3000) { out.push(...rows.slice(i, i + 3000).map(cityRow)); await new Promise(r => setTimeout(r, 8)); } return out; }
+const cityRow = l => { const c = l.includes('"') ? [...l.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m => m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2]) : l.split(','); return { n: c[0], cc: c[1], lat: +c[2], lng: +c[3], pop: +c[4], reg: c[5], zh: c[6] || '', k: fold(c[0]) }; };
 function coords(s) { const m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/(-?\d{1,2}(?:\.\d+)?)\s*[,，\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/); return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? [+m[1], +m[2]] : null; }
 function whichCountry(lat, lng) {
   let best = '', bd = .35;
@@ -102,13 +103,19 @@ cv.addEventListener('wheel', e => { if (free) { e.preventDefault(); zoomBy(Math.
 
 /* ---- playback ---- */
 const x = cv.getContext('2d');
-function fit() { const [w, h] = P.fmt.split('x').map(Number), k = Math.min(1, 720 / Math.min(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k); dirty = true; }
+const LITE = matchMedia('(pointer:coarse)').matches, STEPS = [720, 540, 420]; let step = LITE ? 1 : 0, slow = 0, ahead = 0, turns = [];
+const gate = size => new Promise(r => turns.push([size > 256 ? 4 : 1, r])), release = all => { let n = all ? 1e9 : 4; while (turns.length && n > 0) { const [c, r] = turns.shift(); n -= c; r(); } };
+function lite(on) { if (!LITE || !paint) return; paint.g.lite = on; paint.g.fast = on && playing; paint.soft = on && playing ? 0 : 1; for (const s of Object.values(paint.g.sets)) s.gate = on ? gate : null; if (!on) release(true); }
+function fit() { const [w, h] = P.fmt.split('x').map(Number), k = Math.min(1, STEPS[playing ? step : 0] / Math.min(w, h)), W = Math.round(w * k), H = Math.round(h * k); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } dirty = true; }
 function stop() { playing = false; $('pic').setAttribute('d', 'M4 2l13 8-13 8z'); $('play').ariaLabel = '播放'; }
 $('play').onclick = () => { if (playing) return stop(); if (t >= TL.T - .05) t = 0; playing = true; last = 0; $('pic').setAttribute('d', 'M4 2h4v16H4zM12 2h4v16h-4z'); $('play').ariaLabel = '暂停'; };
 $('seek').oninput = e => { stop(); t = e.target.value / 1000 * TL.T; dirty = true; };
+const fit2 = () => { const d = dirty, w = cv.width; fit(); dirty = d || cv.width !== w; };
+function pace(ms) { if (!LITE) return; if (ms > 38) { if (++slow > 10 && step < STEPS.length - 1) { step++; slow = 0; } } else { slow = Math.max(0, slow - .5); } }
 function loop(now) {
   requestAnimationFrame(loop); if (busy || !paint) return;
-  if (playing) { if (last) t += Math.min(.1, (now - last) / 1000); last = now; dirty = true; if (t >= TL.T) { t = TL.T; stop(); } if (paint.g) for (const d of [.6, 1.4]) paint.g.needed(camera(viewAt(TL, Math.min(t + d, TL.T)), cv.width, cv.height), 0); }
+  release(); if (LITE) { lite(true); fit2(); }
+  if (playing) { if (last) { t += Math.min(.1, (now - last) / 1000); pace(now - last); } last = now; dirty = true; if (t >= TL.T) { t = TL.T; stop(); } if (now - ahead > 280) { ahead = now; for (const d of [.7, 1.5]) { const v = viewAt(TL, Math.min(t + d, TL.T)); paint.g.needed(camera(v, cv.width, cv.height), v.w < 1800 ? 1 : 0); } } }
   if (!dirty) return; dirty = false;
   const V = free || (TL.S.length ? null : { c: toVec(108, 14), w: 15500, p: 0 });
   cam = paint.frame(x, TL, t, P, cv.width, cv.height, V && { ...V, c: V.c });
@@ -118,7 +125,8 @@ function loop(now) {
 /* ---- export ---- */
 let film = null, cancel = false;
 async function pickCodec(w, h) { if (!('VideoEncoder' in window)) return null; for (const c of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.640032', 'vp09.00.40.08']) for (const extra of [{ hardwareAcceleration: 'prefer-hardware' }, {}]) { const q = { codec: c, width: w, height: h, bitrate: 12e6, framerate: 30, ...extra }; if (c[0] === 'a') q.avc = { format: 'avc' }; try { if ((await VideoEncoder.isConfigSupported(q)).supported) return q; } catch { } } return null; }
-async function render(onProgress) {
+async function render(onProgress) { lite(false); return film1(onProgress); }
+async function film1(onProgress) {
   const [w, h] = P.fmt.split('x').map(Number), cfg = await pickCodec(w, h); if (!cfg) throw new Error('codec');
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), n = Math.ceil(TL.T * 30), target = new Mp4Muxer.ArrayBufferTarget();
   const mux = new Mp4Muxer.Muxer({ target, video: { codec: cfg.codec[0] === 'a' ? 'avc' : 'vp9', width: w, height: h, frameRate: 30 }, fastStart: 'in-memory' }); let bad = null;
@@ -182,9 +190,9 @@ async function start(saved) {
       try { return await createImageBitmap(await e.p, ...a); } catch (x) { sheets.delete(k); throw x; } finally { e.n--; for (const [q, v] of sheets) { if (sheets.size <= room) break; if (!v.n) { sheets.delete(q); v.p.then(b => b.close(), () => { }); } } }
     };
     const ok = (z, a, b) => { const s = Math.max(0, z - 2); return (!EMB || s < 2) && SHEETS.has(`${s}-${a >> (z - s)}-${b >> (z - s)}`); };
-    const base = { size: 1024, max: EMB ? 3 : 6, cap: 26, grade: [.8, 1.13, 1.0, 1], has: ok, load: async (z, a, b) => { const s = Math.max(0, z - 2), k = z - s, n = 4096 >> k, m = 2 ** k; return crop(`${s}-${a >> k}-${b >> k}`, a % m * n, b % m * n, n, n, n === 1024 ? {} : { resizeWidth: 1024, resizeHeight: 1024, resizeQuality: 'high' }); } };
+    const base = { size: 1024, max: EMB ? 3 : 6, liteMax: HD ? 3 : 5, cap: LITE ? 20 : 26, grade: [.8, 1.13, 1.0, 1], has: ok, load: async (z, a, b) => { const s = Math.max(0, z - 2), k = z - s, n = 4096 >> k, m = 2 ** k; return crop(`${s}-${a >> k}-${b >> k}`, a % m * n, b % m * n, n, n, n === 1024 ? {} : { resizeWidth: 1024, resizeHeight: 1024, resizeQuality: 'high' }); } };
     const src = { base };
-    if (HD) src.sat = { size: 256, max: 14, cap: 420, grade: [.86, 1.12, 1.1, .5], has: () => true, load: satTile };
+    if (HD) src.sat = { size: 256, max: 14, cap: LITE ? 260 : 420, grade: [.86, 1.12, 1.1, .5], has: () => true, load: satTile };
     const [cs, fl] = await Promise.all([file('countries.json'), image('flags.webp')]), globe = new Globe(src);
     for (const s of Object.values(globe.sets)) s.onload = () => { dirty = true; };
     paint = new Painter(globe, typeof cs === 'string' ? JSON.parse(cs) : cs, fl); if (HD) { paint.credit = HD.credit; if (EMB) document.head.insertAdjacentHTML('beforeend', `<style>.flag{background-image:url(${HD.files['flags.webp']})}</style>`); }
@@ -192,7 +200,7 @@ async function start(saved) {
     await Promise.race([globe.sets.base.request(0, 0, 0), new Promise(r => setTimeout(r, 9000))]); await Promise.race([Promise.all([600, 700].map(w => document.fonts.load(w + ' 20px Inter'))), new Promise(r => setTimeout(r, 4000))]).catch(() => { }); dirty = true; say('');
     $('foot').textContent = (HD ? '高清版：近景用 Sentinel-2 卫星图，需要上网。' : '这里最近拉到约 150 公里宽，再近会糊。') + '地图：NASA Blue Marble、Natural Earth、GeoNames' + (HD ? '、' + HD.credit + '、© OpenStreetMap contributors' : '') + '。开车和火车画的是示意弧线，不是真实道路。';
     requestAnimationFrame(loop); window.__film = { get P() { return P; }, set P(v) { P = v; fit(); sync(); }, get TL() { return TL; }, paint, tilesFor, render, busy: v => { busy = v; }, sync };
-    file('cities.csv').then(s => { cities = parseCsv(s); if ($('q').value) search(); }).catch(() => { cities = []; });
+    file('cities.csv').then(async s => { cities = await parseCsv(s); if ($('q').value) search(); }).catch(() => { cities = []; });
   } catch (e) { console.error(e); say(e.message === 'webgl' ? '这个浏览器打不开 3D 地图。换新版 Chrome 或 Safari 试试。' : '地图没载入。检查网络后重新打开。'); }
 }
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);
